@@ -28,7 +28,7 @@ index 5f764f3..3b9f6a8 100644
  	}
  	cert, err := loadChipperCert(cfg)
 diff --git a/chipper/pkg/wirepod/stt/whisper/Whisper.go b/chipper/pkg/wirepod/stt/whisper/Whisper.go
-index 3ecc23b..9abcdd4 100755
+index 3ecc23b..7e900d6 100755
 --- a/chipper/pkg/wirepod/stt/whisper/Whisper.go
 +++ b/chipper/pkg/wirepod/stt/whisper/Whisper.go
 @@ -4,6 +4,7 @@ import (
@@ -47,7 +47,16 @@ index 3ecc23b..9abcdd4 100755
  	sr "github.com/kercre123/wire-pod/chipper/pkg/wirepod/speechrequest"
  	"github.com/orcaman/writerseeker"
  )
-@@ -25,27 +25,19 @@ type openAiResp struct {
+@@ -21,31 +21,27 @@ import (
+ var Name string = "whisper"
+ 
+ type openAiResp struct {
+-	Text string `json:"text"`
++	Text     string `json:"text"`
++	Segments []struct {
++		NoSpeechProb float64 `json:"no_speech_prob"`
++		AvgLogprob   float64 `json:"avg_logprob"`
++	} `json:"segments"`
  }
  
  func Init() error {
@@ -77,7 +86,7 @@ index 3ecc23b..9abcdd4 100755
  	if err := e.Write(audioBuf); err != nil {
  		logger.Println(err)
  	}
-@@ -77,91 +69,54 @@ func newAudioIntBuffer(r io.Reader) (*audio.IntBuffer, error) {
+@@ -77,91 +73,76 @@ func newAudioIntBuffer(r io.Reader) (*audio.IntBuffer, error) {
  	}
  }
  
@@ -123,7 +132,7 @@ index 3ecc23b..9abcdd4 100755
 +	w.WriteField("model", "whisper-large-v3-turbo")
 +	w.WriteField("language", "ko")
 +	w.WriteField("temperature", "0")
-+	w.WriteField("prompt", "안키 벡터 로봇과 한국어로 대화합니다. 너 이름이 뭐야? 오늘 기분 어때? 지금 몇 시야? 오늘 날씨 알려줘.")
++	w.WriteField("response_format", "verbose_json")
 +	sendFile, _ := w.CreateFormFile("file", "audio.wav")
  	sendFile.Write(in)
  	w.Close()
@@ -149,7 +158,29 @@ index 3ecc23b..9abcdd4 100755
  	json.Unmarshal(response, &aiResponse)
 -
 -	return aiResponse.Text
-+	return strings.TrimSpace(aiResponse.Text)
++	text := strings.TrimSpace(aiResponse.Text)
++	if len(aiResponse.Segments) > 0 {
++		allNoise := true
++		for _, seg := range aiResponse.Segments {
++			logger.Println(fmt.Sprintf("[Whisper 분석] no_speech=%.2f, logprob=%.2f, text=%s", seg.NoSpeechProb, seg.AvgLogprob, text))
++			if seg.NoSpeechProb <= 0.45 && seg.AvgLogprob >= -0.8 {
++				allNoise = false
++			}
++		}
++		if allNoise {
++			logger.Println("[무음/잡음 무시]")
++			return ""
++		}
++	}
++	hallucinations := []string{"오늘 날씨였습니다", "감사합니다", "시청해주셔서 감사합니다", "구독과 좋아요", "MBC 뉴스"}
++	cleanText := strings.TrimRight(text, ".?! ")
++	for _, h := range hallucinations {
++		if cleanText == h {
++			logger.Println("[환각 문구 무시]: " + text)
++			return ""
++		}
++	}
++	return text
  }
  
  func STT(req sr.SpeechRequest) (string, error) {
@@ -159,13 +190,13 @@ index 3ecc23b..9abcdd4 100755
 +	logger.Println("(Bot " + req.Device + ", Groq Korean Whisper) Listening...")
  	for {
 -		_, err = req.GetNextStreamChunk()
+-		if err != nil {
+-			return "", err
+-		}
 +		_, err := req.GetNextStreamChunk()
  		if err != nil {
  			return "", err
  		}
--		if err != nil {
--			return "", err
--		}
 -		// has to be split into 320 []byte chunks for VAD
 -		speechIsDone, _ = req.DetectEndOfSpeech()
 +		speechIsDone, _ := req.DetectEndOfSpeech()
