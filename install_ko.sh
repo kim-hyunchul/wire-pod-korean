@@ -85,8 +85,20 @@ else
   rm -f "$TMP_PATCH"
 fi
 
+termux-wake-lock
+for pid in $(pgrep -f "start_vector.sh" 2>/dev/null); do
+  if [ "$pid" != "$$" ] && [ "$pid" != "$PPID" ]; then
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+done
+pkill -9 chipper_ko 2>/dev/null || true
+sleep 1
+
 cd "$HOME/wire-pod/chipper"
-./chipper_ko
+while true; do
+  ./chipper_ko
+  sleep 2
+done
 EOF
 chmod +x ~/start_vector.sh
 

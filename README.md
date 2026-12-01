@@ -80,7 +80,6 @@ curl -sL https://raw.githubusercontent.com/kim-hyunchul/wire-pod-korean/main/ins
    - ☑ `Allow the LLM to make the robot perform animations and other actions...`
    - ☑ `Enable conversations via "I have a question"...`
 5. 맨 아래 **`Apply Settings`** 버튼을 눌러 저장합니다.
-     ```
 
 ---
 
@@ -93,8 +92,8 @@ Termux에 아래 명령어를 한 번만 복사해 붙여넣고 엔터를 누르
 
 ```bash
 cat << 'EOF' >> ~/.bashrc
-alias on='nohup ~/start_vector.sh > ~/wirepod.log 2>&1 & echo "벡터 서버 켜짐"'
-alias off='pkill -f chipper_ko && echo "벡터 서버 꺼짐"'
+alias on='pkill -9 -f "start_vector.sh" 2>/dev/null; pkill -9 chipper_ko 2>/dev/null; sleep 1; nohup ~/start_vector.sh > ~/wirepod.log 2>&1 & echo "벡터 서버 켜짐"'
+alias off='pkill -9 -f "start_vector.sh" 2>/dev/null; pkill -9 chipper_ko 2>/dev/null; termux-wake-unlock; echo "벡터 서버 꺼짐"'
 alias log='tail -f ~/wirepod.log'
 EOF
 source ~/.bashrc
@@ -112,11 +111,18 @@ source ~/.bashrc
 3. Termux에 아래 명령어를 붙여넣어 바로가기 버튼을 생성합니다.
    ```bash
    mkdir -p ~/.shortcuts
-   printf '#!/data/data/com.termux/files/usr/bin/bash\nnohup ~/start_vector.sh > ~/wirepod.log 2>&1 &\n' > ~/.shortcuts/벡터서버_켜기.sh
-   printf '#!/data/data/com.termux/files/usr/bin/bash\npkill -f chipper_ko\n' > ~/.shortcuts/벡터서버_끄기.sh
+   printf '#!/data/data/com.termux/files/usr/bin/bash\ntermux-wake-lock\npkill -9 -f "start_vector.sh" 2>/dev/null\npkill -9 chipper_ko 2>/dev/null\nsleep 1\nnohup ~/start_vector.sh > ~/wirepod.log 2>&1 &\necho "벡터 서버를 켰습니다! (3초 후 창 닫힘)"\nsleep 3\n' > ~/.shortcuts/벡터서버_켜기.sh
+   printf '#!/data/data/com.termux/files/usr/bin/bash\npkill -9 -f "start_vector.sh" 2>/dev/null\npkill -9 chipper_ko 2>/dev/null\ntermux-wake-unlock\necho "벡터 서버를 껐습니다! (2초 후 창 닫힘)"\nsleep 2\n' > ~/.shortcuts/벡터서버_끄기.sh
    chmod +x ~/.shortcuts/*.sh
    ```
 4. 폰 바탕화면 빈 곳을 길게 눌러 **위젯 → `Termux:Widget`** 을 홈 화면에 꺼내면 터치 한 번으로 서버를 켜고 끌 수 있습니다.
+
+---
+
+## 6. 갑자기 벡터가 대답을 안 할 때
+1. **벡터 본체 재부팅:** 벡터 등 버튼을 약 5초간 꾹 눌러 전원을 끈 뒤 다시 켜 주세요. (벡터 내부 SDK 443 포트가 멈추면 음성 인식 후 대답 없이 대기할 수 있습니다.)
+2. **Gemini 모델 확인:** 최신 실험/프리뷰 모델(`gemini-4-*`, `gemini-3.8-flash` 등)은 Google 서버 혼잡으로 일시적인 `503` 오류가 날 수 있으므로, 안정적인 `gemini-3.5-flash-lite` 사용을 권장합니다.
+3. **로그 확인:** Termux에서 `log` (또는 `tail -n 30 ~/wirepod.log`)를 입력해 오류 메시지를 확인할 수 있습니다.
 
 ---
 
