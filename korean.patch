@@ -1,0 +1,305 @@
+diff --git a/chipper/cmd/experimental/whisper/main.go b/chipper/cmd/experimental/whisper/main.go
+index d7fcfbf..78ec87a 100755
+--- a/chipper/cmd/experimental/whisper/main.go
++++ b/chipper/cmd/experimental/whisper/main.go
+@@ -2,9 +2,11 @@ package main
+ 
+ import (
+ 	"github.com/kercre123/wire-pod/chipper/pkg/initwirepod"
++	"github.com/kercre123/wire-pod/chipper/pkg/vars"
+ 	stt "github.com/kercre123/wire-pod/chipper/pkg/wirepod/stt/whisper"
+ )
+ 
+ func main() {
++	vars.AndroidPath = "/data/data/com.termux/files/home/wirepod_data"
+ 	initwirepod.StartFromProgramInit(stt.Init, stt.STT, stt.Name)
+ }
+diff --git a/chipper/pkg/initwirepod/startserver.go b/chipper/pkg/initwirepod/startserver.go
+index 5f764f3..3b9f6a8 100644
+--- a/chipper/pkg/initwirepod/startserver.go
++++ b/chipper/pkg/initwirepod/startserver.go
+@@ -195,7 +195,7 @@ func loadChipperCert(cfg vars.APIConfig) (tls.Certificate, error) {
+ 
+ func StartChipper() {
+ 	cfg := vars.Config()
+-	if cfg.Server.EPConfig && runtime.GOOS != "android" {
++	if cfg.Server.EPConfig {
+ 		go mdnshandler.PostmDNS()
+ 	}
+ 	cert, err := loadChipperCert(cfg)
+diff --git a/chipper/pkg/wirepod/stt/whisper/Whisper.go b/chipper/pkg/wirepod/stt/whisper/Whisper.go
+index 3ecc23b..9abcdd4 100755
+--- a/chipper/pkg/wirepod/stt/whisper/Whisper.go
++++ b/chipper/pkg/wirepod/stt/whisper/Whisper.go
+@@ -4,6 +4,7 @@ import (
+ 	"bytes"
+ 	"encoding/binary"
+ 	"encoding/json"
++	"fmt"
+ 	"io"
+ 	"mime/multipart"
+ 	"net/http"
+@@ -13,7 +14,6 @@ import (
+ 	"github.com/go-audio/audio"
+ 	"github.com/go-audio/wav"
+ 	"github.com/kercre123/wire-pod/chipper/pkg/logger"
+-	"github.com/kercre123/wire-pod/chipper/pkg/vars"
+ 	sr "github.com/kercre123/wire-pod/chipper/pkg/wirepod/speechrequest"
+ 	"github.com/orcaman/writerseeker"
+ )
+@@ -25,27 +25,19 @@ type openAiResp struct {
+ }
+ 
+ func Init() error {
+-	if os.Getenv("OPENAI_KEY") == "" {
+-		logger.Println("This is an early implementation of the Whisper API which has not been implemented into the web interface. You must set the OPENAI_KEY env var.")
+-		//os.Exit(1)
++	if os.Getenv("GROQ_API_KEY") == "" {
++		logger.Println("WARNING: GROQ_API_KEY is not set.")
+ 	}
+ 	return nil
+ }
+ 
+ func pcm2wav(in io.Reader) []byte {
+-
+-	// Output file.
+ 	out := &writerseeker.WriterSeeker{}
+-
+-	// 8 kHz, 16 bit, 1 channel, WAV.
+ 	e := wav.NewEncoder(out, 16000, 16, 1, 1)
+-
+-	// Create new audio.IntBuffer.
+ 	audioBuf, err := newAudioIntBuffer(in)
+ 	if err != nil {
+ 		logger.Println(err)
+ 	}
+-	// Write buffer to output file. This writes a RIFF header and the PCM chunks from the audio.IntBuffer.
+ 	if err := e.Write(audioBuf); err != nil {
+ 		logger.Println(err)
+ 	}
+@@ -77,91 +69,54 @@ func newAudioIntBuffer(r io.Reader) (*audio.IntBuffer, error) {
+ 	}
+ }
+ 
+-// buildVocabPrompt builds a vocabulary hint from the loaded intents. whisper-1
+-// accepts a prompt to bias transcription towards expected wording, which helps a
+-// lot with command phrases in languages other than English.
+-func buildVocabPrompt() string {
+-	var sb strings.Builder
+-	for _, in := range vars.IntentList {
+-		for _, kp := range in.Keyphrases {
+-			k := strings.TrimSpace(kp)
+-			if len(k) < 4 {
+-				continue
+-			}
+-			if sb.Len()+len(k)+2 > 850 {
+-				return sb.String()
+-			}
+-			sb.WriteString(k)
+-			sb.WriteString(". ")
+-			break
+-		}
+-	}
+-	return sb.String()
+-}
+-
+-func makeOpenAIReq(in []byte) string {
+-	url := "https://api.openai.com/v1/audio/transcriptions"
+-
++func makeGroqReq(in []byte) string {
++	url := "https://api.groq.com/openai/v1/audio/transcriptions"
+ 	buf := new(bytes.Buffer)
+ 	w := multipart.NewWriter(buf)
+-	w.WriteField("model", "whisper-1")
+-	// Without an explicit language whisper-1 guesses per utterance and gets short
+-	// commands wrong, sometimes returning English for German speech.
+-	if lang := strings.Split(vars.Config().STT.Language, "-")[0]; lang != "" {
+-		w.WriteField("language", lang)
+-	}
+-	if vp := buildVocabPrompt(); vp != "" {
+-		w.WriteField("prompt", vp)
+-	}
+-	sendFile, _ := w.CreateFormFile("file", "audio.mp3")
++	w.WriteField("model", "whisper-large-v3-turbo")
++	w.WriteField("language", "ko")
++	w.WriteField("temperature", "0")
++	w.WriteField("prompt", "안키 벡터 로봇과 한국어로 대화합니다. 너 이름이 뭐야? 오늘 기분 어때? 지금 몇 시야? 오늘 날씨 알려줘.")
++	sendFile, _ := w.CreateFormFile("file", "audio.wav")
+ 	sendFile.Write(in)
+ 	w.Close()
+ 
+ 	httpReq, _ := http.NewRequest("POST", url, buf)
+ 	httpReq.Header.Set("Content-Type", w.FormDataContentType())
+-	httpReq.Header.Set("Authorization", "Bearer "+os.Getenv("OPENAI_KEY"))
++	httpReq.Header.Set("Authorization", "Bearer "+os.Getenv("GROQ_API_KEY"))
+ 
+ 	client := &http.Client{}
+ 	resp, err := client.Do(httpReq)
+ 	if err != nil {
+ 		logger.Println(err)
+-		return "There was an error."
++		return ""
+ 	}
+-
+ 	defer resp.Body.Close()
+ 
+ 	response, _ := io.ReadAll(resp.Body)
+-
+ 	var aiResponse openAiResp
+ 	json.Unmarshal(response, &aiResponse)
+-
+-	return aiResponse.Text
++	return strings.TrimSpace(aiResponse.Text)
+ }
+ 
+ func STT(req sr.SpeechRequest) (string, error) {
+-	logger.Println("(Bot " + req.Device + ", Whisper) Processing...")
+-	speechIsDone := false
+-	var err error
++	logger.Println("(Bot " + req.Device + ", Groq Korean Whisper) Listening...")
+ 	for {
+-		_, err = req.GetNextStreamChunk()
++		_, err := req.GetNextStreamChunk()
+ 		if err != nil {
+ 			return "", err
+ 		}
+-		if err != nil {
+-			return "", err
+-		}
+-		// has to be split into 320 []byte chunks for VAD
+-		speechIsDone, _ = req.DetectEndOfSpeech()
++		speechIsDone, _ := req.DetectEndOfSpeech()
+ 		if speechIsDone {
+ 			break
+ 		}
+ 	}
+-
+ 	pcmBufTo := &writerseeker.WriterSeeker{}
+ 	pcmBufTo.Write(req.DecodedMicData)
+ 	pcmBuf := pcm2wav(pcmBufTo.BytesReader())
+ 
+-	transcribedText := strings.ToLower(makeOpenAIReq(pcmBuf))
+-	logger.Println("Bot " + req.Device + " Transcribed text: " + transcribedText)
++	transcribedText := makeGroqReq(pcmBuf)
++	durSec := float64(len(req.DecodedMicData)) / 32000.0
++	logger.Println(fmt.Sprintf("Bot %s [한국어 인식] (%.1f초): %s", req.Device, durSec, transcribedText))
+ 	return transcribedText, nil
+ }
+diff --git a/chipper/pkg/wirepod/ttr/kgsim.go b/chipper/pkg/wirepod/ttr/kgsim.go
+index 8c5f7c7..1839af3 100644
+--- a/chipper/pkg/wirepod/ttr/kgsim.go
++++ b/chipper/pkg/wirepod/ttr/kgsim.go
+@@ -144,7 +144,8 @@ func CreateAIReq(transcribedText, esn string, gpt3tryagain, isKG bool) openai.Ch
+ 
+ 	aireq := openai.ChatCompletionRequest{
+ 		Model:               model,
+-		MaxCompletionTokens: 2048,
++		MaxCompletionTokens: 8192,
++		ReasoningEffort:     "low",
+ 		Temperature:         1,
+ 		TopP:                1,
+ 		FrequencyPenalty:    0,
+diff --git a/chipper/pkg/wirepod/ttr/kgsim_cmds.go b/chipper/pkg/wirepod/ttr/kgsim_cmds.go
+index ec42622..ec1a3dc 100644
+--- a/chipper/pkg/wirepod/ttr/kgsim_cmds.go
++++ b/chipper/pkg/wirepod/ttr/kgsim_cmds.go
+@@ -1,6 +1,7 @@
+ package wirepod_ttr
+ 
+ import (
++	"os/exec"
+ 	"context"
+ 	"encoding/base64"
+ 	"errors"
+@@ -287,6 +288,9 @@ func DoSayText(input string, robot *vector.Vector) error {
+ 	// just before vector speaks
+ 	removeSpecialCharacters(input)
+ 
++	if hasKorean(input) {
++		return DoSayText_Korean(robot, input)
++	}
+ 	if (vars.Config().STT.Language != "en-US" && vars.Config().Knowledge.Provider == "openai") || vars.Config().Knowledge.OpenAIVoiceWithEnglish {
+ 		err := DoSayText_OpenAI(robot, input)
+ 		return err
+@@ -484,7 +488,8 @@ func DoGetImage(msgs []openai.ChatCompletionMessage, param string, robot *vector
+ 	speakReady := make(chan string)
+ 
+ 	aireq := openai.ChatCompletionRequest{
+-		MaxCompletionTokens: 2048,
++		MaxCompletionTokens: 8192,
++		ReasoningEffort:     "low",
+ 		Temperature:         1,
+ 		TopP:                1,
+ 		FrequencyPenalty:    0,
+@@ -697,3 +702,71 @@ type AnimationQueue struct {
+ }
+ 
+ var AnimationQueues []AnimationQueue
++
++
++func hasKorean(s string) bool {
++	for _, r := range s {
++		if r >= 0xAC00 && r <= 0xD7A3 {
++			return true
++		}
++	}
++	return false
++}
++
++func DoSayText_Korean(robot *vector.Vector, input string) error {
++	if strings.TrimSpace(input) == "" {
++		return nil
++	}
++	cmd := exec.Command("python3", "/data/data/com.termux/files/home/ko_tts.py", input)
++	if out, err := cmd.CombinedOutput(); err != nil {
++		logger.Println("Korean TTS error:", err, string(out))
++		return err
++	}
++	pcmBytes, err := os.ReadFile("/data/data/com.termux/files/home/vector_tts.pcm")
++	if err != nil {
++		logger.Println("Read PCM error:", err)
++		return err
++	}
++	vclient, err := robot.Conn.ExternalAudioStreamPlayback(context.Background())
++	if err != nil {
++		return err
++	}
++	vclient.Send(&vectorpb.ExternalAudioStreamRequest{
++		AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamPrepare{
++			AudioStreamPrepare: &vectorpb.ExternalAudioStreamPrepare{
++				AudioFrameRate: 16000,
++				AudioVolume:    100,
++			},
++		},
++	})
++	var audioChunks [][]byte
++	for i := 0; i < len(pcmBytes); i += 1024 {
++		end := i + 1024
++		if end > len(pcmBytes) {
++			end = len(pcmBytes)
++		}
++		chunk := make([]byte, 1024)
++		copy(chunk, pcmBytes[i:end])
++		audioChunks = append(audioChunks, chunk)
++	}
++	go func() {
++		for _, chunk := range audioChunks {
++			vclient.Send(&vectorpb.ExternalAudioStreamRequest{
++				AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamChunk{
++					AudioStreamChunk: &vectorpb.ExternalAudioStreamChunk{
++						AudioChunkSizeBytes: 1024,
++						AudioChunkSamples:   chunk,
++					},
++				},
++			})
++			time.Sleep(time.Millisecond * 25)
++		}
++		vclient.Send(&vectorpb.ExternalAudioStreamRequest{
++			AudioRequestType: &vectorpb.ExternalAudioStreamRequest_AudioStreamComplete{
++				AudioStreamComplete: &vectorpb.ExternalAudioStreamComplete{},
++			},
++		})
++	}()
++	time.Sleep(pcmLength(pcmBytes) + (time.Millisecond * 100))
++	return nil
++}
