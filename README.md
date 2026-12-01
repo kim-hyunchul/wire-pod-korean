@@ -58,7 +58,7 @@ curl -sL https://raw.githubusercontent.com/kim-hyunchul/wire-pod-korean/main/ins
 
 ## 4. 서버 실행 및 초기 설정
 
-1. Termux에 아래 명령어를 입력해 서버를 실행합니다.
+1. Termux에 아래 명령어를 입력해 서버를 실행합니다. *(실행할 때마다 `start_vector.sh`, `ko_tts.py`, `korean.patch`, 위젯·단축어를 자동으로 최신화합니다.)*
    ```bash
    ~/start_vector.sh
    ```
