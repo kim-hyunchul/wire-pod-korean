@@ -18,3 +18,21 @@ Termux를 열고 아래 명령어 한 줄을 붙여넣은 뒤 엔터를 누르�
 
 ```bash
 curl -sL [https://raw.githubusercontent.com/kim-hyunchul/wire-pod-korean/main/install_ko.sh](https://raw.githubusercontent.com/kim-hyunchul/wire-pod-korean/main/install_ko.sh) | bash
+```
+
+설치 도중 Groq API 키 입력을 요청하면 발급받은 키를 붙여넣고 엔터를 누릅니다.
+
+## 실행 및 초기 설정
+1. 서버 실행:
+   ```bash
+   ~/start_vector.sh
+   ```
+2. PC나 폰 브라우저에서 `http://[폰의 로컬 IP]:8080` 접속
+3. **Server Settings → Knowledge Graph**에서 아래 항목 설정 후 **Save**:
+   - **API Key:** 발급받은 Gemini API 키
+   - **Model:** `gemini-3.5-flash-lite` (무료 한도가 넉넉해 추천)
+   - **Prompt:** 벡터가 한국어로 짧고 귀엽게 대답하도록 원하는 프롬프트 입력
+
+## 출처 및 안내
+- 원본 프로젝트: [kercre123/wire-pod](https://github.com/kercre123/wire-pod)
+- 본 패치는 비공식 커스텀 패치이므로, 패치 관련 오류는 원본 프로젝트에 문의하지 마세요.
