@@ -17,7 +17,7 @@
 Termux를 열고 아래 명령어 한 줄을 붙여넣은 뒤 엔터를 누르세요.
 
 ```bash
-curl -sL [https://raw.githubusercontent.com/kim-hyunchul/wire-pod-korean/main/install_ko.sh](https://raw.githubusercontent.com/kim-hyunchul/wire-pod-korean/main/install_ko.sh) | bash
+curl -sL https://raw.githubusercontent.com/kim-hyunchul/wire-pod-korean/main/install_ko.sh | bash
 ```
 
 설치 도중 Groq API 키 입력을 요청하면 발급받은 키를 붙여넣고 엔터를 누릅니다.
