@@ -27,6 +27,63 @@ index 5f764f3..3b9f6a8 100644
  		go mdnshandler.PostmDNS()
  	}
  	cert, err := loadChipperCert(cfg)
+diff --git a/chipper/pkg/servers/chipper/connectioncheck.go b/chipper/pkg/servers/chipper/connectioncheck.go
+index 5bcc615..1748607 100755
+--- a/chipper/pkg/servers/chipper/connectioncheck.go
++++ b/chipper/pkg/servers/chipper/connectioncheck.go
+@@ -23,6 +23,7 @@ func (s *Server) StreamingConnectionCheck(stream pb.ChipperGrpc_StreamingConnect
+ 		return err
+ 	}
+ 	logger.Println("Incoming connection check from " + req.DeviceId)
++	markBotFromStream(stream.Context(), req.DeviceId)
+ 
+ 	ctx, cancel := context.WithTimeout(stream.Context(), connectionCheckTimeout)
+ 	defer cancel()
+diff --git a/chipper/pkg/servers/chipper/intent_graph.go b/chipper/pkg/servers/chipper/intent_graph.go
+index 29c2cb5..e1fbd89 100755
+--- a/chipper/pkg/servers/chipper/intent_graph.go
++++ b/chipper/pkg/servers/chipper/intent_graph.go
+@@ -1,13 +1,31 @@
+ package server
+ 
+ import (
++	"context"
++	"strings"
+ 	"time"
+ 
+ 	pb "github.com/digital-dream-labs/api/go/chipperpb"
+ 	"github.com/kercre123/wire-pod/chipper/pkg/logger"
++	"github.com/kercre123/wire-pod/chipper/pkg/vars"
+ 	"github.com/kercre123/wire-pod/chipper/pkg/vtt"
++	"google.golang.org/grpc/peer"
+ )
+ 
++
++func markBotFromStream(ctx context.Context, deviceId string) {
++	esn := strings.TrimPrefix(strings.TrimSpace(deviceId), "vic:")
++	if esn == "" {
++		return
++	}
++	if p, ok := peer.FromContext(ctx); ok && p.Addr != nil {
++		if ip := vars.HostOnly(p.Addr.String()); ip != "" {
++			_ = vars.RecordBot(esn, ip, "")
++		}
++	}
++	vars.MarkBotSeen(esn)
++}
++
+ // StreamingIntentGraph handles intent graph request streams
+ func (s *Server) StreamingIntentGraph(stream pb.ChipperGrpc_StreamingIntentGraphServer) error {
+ 	recvTime := time.Now()
+@@ -20,6 +38,8 @@ func (s *Server) StreamingIntentGraph(stream pb.ChipperGrpc_StreamingIntentGraph
+ 		return err
+ 	}
+ 
++	markBotFromStream(stream.Context(), req.DeviceId)
++
+ 	if _, err = s.intentGraph.ProcessIntentGraph(
+ 		&vtt.IntentGraphRequest{
+ 			Time:       recvTime,
 diff --git a/chipper/pkg/wirepod/stt/whisper/Whisper.go b/chipper/pkg/wirepod/stt/whisper/Whisper.go
 index 3ecc23b..c2dbb47 100755
 --- a/chipper/pkg/wirepod/stt/whisper/Whisper.go
