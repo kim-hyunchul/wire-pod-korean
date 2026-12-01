@@ -28,7 +28,7 @@ index 5f764f3..3b9f6a8 100644
  	}
  	cert, err := loadChipperCert(cfg)
 diff --git a/chipper/pkg/wirepod/stt/whisper/Whisper.go b/chipper/pkg/wirepod/stt/whisper/Whisper.go
-index 3ecc23b..7e900d6 100755
+index 3ecc23b..c2dbb47 100755
 --- a/chipper/pkg/wirepod/stt/whisper/Whisper.go
 +++ b/chipper/pkg/wirepod/stt/whisper/Whisper.go
 @@ -4,6 +4,7 @@ import (
@@ -86,7 +86,7 @@ index 3ecc23b..7e900d6 100755
  	if err := e.Write(audioBuf); err != nil {
  		logger.Println(err)
  	}
-@@ -77,91 +73,76 @@ func newAudioIntBuffer(r io.Reader) (*audio.IntBuffer, error) {
+@@ -77,91 +73,79 @@ func newAudioIntBuffer(r io.Reader) (*audio.IntBuffer, error) {
  	}
  }
  
@@ -214,6 +214,9 @@ index 3ecc23b..7e900d6 100755
 +	transcribedText := makeGroqReq(pcmBuf)
 +	durSec := float64(len(req.DecodedMicData)) / 32000.0
 +	logger.Println(fmt.Sprintf("Bot %s [한국어 인식] (%.1f초): %s", req.Device, durSec, transcribedText))
++	if strings.TrimSpace(transcribedText) == "" {
++		return "", fmt.Errorf("no speech detected")
++	}
  	return transcribedText, nil
  }
 diff --git a/chipper/pkg/wirepod/ttr/kgsim.go b/chipper/pkg/wirepod/ttr/kgsim.go
