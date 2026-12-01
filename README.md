@@ -8,30 +8,103 @@
 - **한국어 말하기:** Microsoft Edge TTS (`ko-KR-SunHiNeural` + 벡터 톤 보정)
 - **AI 대화:** Google Gemini API 연동 지원
 
-## 사전 준비
-1. 안드로이드 폰에 **Termux** 설치 (F-Droid 또는 GitHub 버전 권장)
-2. **Groq API 키** 무료 발급 (`gsk_...`)
-3. **Google Gemini API 키** 무료 발급 (`AIza...`)
+---
 
-## 원클릭 설치 방법
-Termux를 열고 아래 명령어 한 줄을 붙여넣은 뒤 엔터를 누르세요.
+## 1. 사전 준비
+
+### ① 안드로이드 폰에 Termux 설치
+구글 플레이스토어 버전은 구버전이라 오류가 발생합니다. 아래 공식 경로 중 한 곳에서 설치하세요.
+- **F-Droid (추천):** https://f-droid.org/packages/com.termux/
+- **GitHub 직접 다운로드:** https://github.com/termux/termux-app/releases (`arm64-v8a` APK 파일 설치)
+
+### ② Groq API 키 무료 발급 (한국어 음성 인식용)
+1. [Groq 콘솔](https://console.groq.com/keys) 접속 후 구글 계정으로 로그인
+2. **`Create API Key`** 클릭 → 이름(예: `vector`) 입력 후 생성
+3. 발급된 **`gsk_...`** 로 시작하는 키를 복사해 폰 메모장에 임시 저장
+
+### ③ Google Gemini API 키 무료 발급 (AI 대화용)
+1. [Google AI Studio](https://aistudio.google.com/apikey) 접속 후 구글 계정으로 로그인
+2. **`API 키 만들기 (Create API key)`** 클릭
+3. 발급된 **`AIza...`** 로 시작하는 키를 복사해 폰 메모장에 임시 저장
+
+---
+
+## 2. 원클릭 설치 방법
+
+> **폰에서 복사·붙여넣기 하는 법:** 폰 브라우저로 이 페이지를 연 뒤, 아래 명령어 박스 오른쪽 위의 **복사 아이콘**을 누르고 Termux 검은 화면을 **길게 눌러 `Paste`** 하세요.
 
 ```bash
 curl -sL https://raw.githubusercontent.com/kim-hyunchul/wire-pod-korean/main/install_ko.sh | bash
 ```
 
-설치 도중 Groq API 키 입력을 요청하면 발급받은 키를 붙여넣고 엔터를 누릅니다.
+1. 명령어를 붙여넣고 엔터를 누릅니다.
+2. 설치 도중 **`발급받은 Groq API 키(gsk_...)를 입력하세요:`** 가 나오면 메모장에 저장해 둔 `gsk_...` 키를 길게 눌러 붙여넣고 엔터를 누릅니다.
+3. 패키지 설치와 빌드가 끝날 때까지 약 2~5분 기다립니다.
 
-## 실행 및 초기 설정
-1. 서버 실행:
+---
+
+## 3. 안드로이드 폰 필수 설정 (서버 끊김 방지)
+
+서버로 쓸 안드로이드 폰에서 아래 3가지를 설정해야 화면이 꺼져도 벡터가 계속 반응합니다.
+
+1. **배터리 제한 해제:** 폰 `설정 → 애플리케이션 → Termux → 배터리 → 제한 없음` 선택
+2. **절전 방지 켜기:** Termux를 켠 뒤 상단 알림창을 내려 Termux 알림의 **`Acquire wakelock`** 버튼 터치
+3. **같은 와이파이 연결:** 서버 폰과 벡터가 반드시 **같은 집 공유기(와이파이)** 에 연결되어 있어야 합니다.
+
+---
+
+## 4. 서버 실행 및 초기 설정
+
+1. Termux에 아래 명령어를 입력해 서버를 실행합니다.
    ```bash
    ~/start_vector.sh
    ```
-2. PC나 폰 브라우저에서 `http://[폰의 로컬 IP]:8080` 접속
-3. **Server Settings → Knowledge Graph**에서 아래 항목 설정 후 **Save**:
-   - **API Key:** 발급받은 Gemini API 키
-   - **Model:** `gemini-3.5-flash-lite` (무료 한도가 넉넉해 추천)
-   - **Prompt:** 벡터가 한국어로 짧고 귀엽게 대답하도록 원하는 프롬프트 입력
+2. 화면에 표시되는 주소(`http://폰의로컬IP:8080`)로 PC나 폰 브라우저에서 접속합니다.
+3. **`Server Settings → Knowledge Graph`** 메뉴로 들어가 아래 항목을 입력한 뒤 **`Save`** 를 누릅니다.
+   - **API Key:** 발급받은 Gemini API 키 (`AIza...`)
+   - **Model:** `gemini-3.5-flash-lite` *(무료 사용 한도가 넉넉하고 응답이 빠름)*
+   - **Prompt (복사해서 붙여넣기 예제):**
+     ```text
+     너는 '벡터(Vector)'라는 이름의 작고 귀여운 반려 로봇이야. 항상 친근하고 밝은 한국어 반말로 대답해. 답변은 1~2문장으로 짧고 자연스럽게 말하고, 이모티콘이나 특수기호(*, #, ~ 등)는 절대 쓰지 마.
+     ```
+
+---
+
+## 5. 폰에서 서버 켜기 / 끄기 바로가기 만들기
+
+매번 긴 명령어를 치지 않고 간편하게 서버를 켜고 끌 수 있습니다.
+
+### 방법 A: 짧은 단축어 (`on` / `off` / `log`) 등록 (가장 간편)
+Termux에 아래 명령어를 한 번만 복사해 붙여넣고 엔터를 누르세요.
+
+```bash
+cat << 'EOF' >> ~/.bashrc
+alias on='nohup ~/start_vector.sh > ~/wirepod.log 2>&1 & echo "벡터 서버 켜짐"'
+alias off='pkill -f chipper_ko && echo "벡터 서버 꺼짐"'
+alias log='tail -f ~/wirepod.log'
+EOF
+source ~/.bashrc
+```
+
+이후부터는 Termux에서 아래 단어만 치면 됩니다.
+- **`on`** : 백그라운드로 벡터 서버 켜기
+- **`off`** : 벡터 서버 끄기
+- **`log`** : 실시간 음성 인식 및 대화 로그 보기 *(종료: `Ctrl + C`)*
+
+### 방법 B: 폰 바탕화면 원터치 위젯 (`Termux:Widget`)
+1. Termux를 받았던 같은 출처(F-Droid 또는 GitHub)에서 **`Termux:Widget`** 앱을 추가 설치합니다.
+   - F-Droid: https://f-droid.org/packages/com.termux.widget/
+2. 폰 `설정 → 애플리케이션 → Termux → 다른 앱 위에 표시` 권한을 **허용**합니다.
+3. Termux에 아래 명령어를 붙여넣어 바로가기 버튼을 생성합니다.
+   ```bash
+   mkdir -p ~/.shortcuts
+   printf '#!/data/data/com.termux/files/usr/bin/bash\nnohup ~/start_vector.sh > ~/wirepod.log 2>&1 &\n' > ~/.shortcuts/벡터서버_켜기.sh
+   printf '#!/data/data/com.termux/files/usr/bin/bash\npkill -f chipper_ko\n' > ~/.shortcuts/벡터서버_끄기.sh
+   chmod +x ~/.shortcuts/*.sh
+   ```
+4. 폰 바탕화면 빈 곳을 길게 눌러 **위젯 → `Termux:Widget`** 을 홈 화면에 꺼내면 터치 한 번으로 서버를 켜고 끌 수 있습니다.
+
+---
 
 ## 출처 및 안내
 - 원본 프로젝트: [kercre123/wire-pod](https://github.com/kercre123/wire-pod)
