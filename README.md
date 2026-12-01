@@ -62,13 +62,24 @@ curl -sL https://raw.githubusercontent.com/kim-hyunchul/wire-pod-korean/main/ins
    ```bash
    ~/start_vector.sh
    ```
-2. 화면에 표시되는 주소(`http://폰의로컬IP:8080`)로 PC나 폰 브라우저에서 접속합니다.
-3. **`Server Settings → Knowledge Graph`** 메뉴로 들어가 아래 항목을 입력한 뒤 **`Save`** 를 누릅니다.
+2. PC나 폰 브라우저에서 `http://[폰의 로컬 IP]:8080` 으로 접속합니다.
+3. **`Server Settings → Knowledge Graph`** 메뉴로 들어가 아래와 **똑같이** 설정합니다.
+   - **Knowledge Graph API Provider:** `Custom` 선택
    - **API Key:** 발급받은 Gemini API 키 (`AIza...`)
-   - **Model:** `gemini-3.5-flash-lite` *(무료 사용 한도가 넉넉하고 응답이 빠름)*
-   - **Prompt (복사해서 붙여넣기 예제):**
+   - **API Endpoint:**
      ```text
-     너는 '벡터(Vector)'라는 이름의 작고 귀여운 반려 로봇이야. 항상 친근하고 밝은 한국어 반말로 대답해. 답변은 1~2문장으로 짧고 자연스럽게 말하고, 이모티콘이나 특수기호(*, #, ~ 등)는 절대 쓰지 마.
+     https://generativelanguage.googleapis.com/v1beta/openai
+     ```
+   - **LLM Model Name:** `gemini-3.5-flash-lite` *(무료 한도가 넉넉하고 응답이 빠름)*
+   - **LLM Prompt (복사해서 붙여넣기 예제):**
+     ```text
+     너는 작고 귀여운 책상 로봇 안키 벡터야. 친근한 한국어로 1~2문장 이내로 아주 짧고 자연스럽게 대답해. 특수문자(*, #, ~, 이모티콘 등)는 절대 쓰지 마.
+     ```
+4. 아래쪽 **체크박스 3개를 모두 체크**합니다. *(한국어 자동 인식, 액션 표현, 벡터를 다시 부르지 않는 연속 대화 기능 활성화)*
+   - ☑ `Enable intent-graph...`
+   - ☑ `Allow the LLM to make the robot perform animations and other actions...`
+   - ☑ `Enable conversations via "I have a question"...`
+5. 맨 아래 **`Apply Settings`** 버튼을 눌러 저장합니다.
      ```
 
 ---
