@@ -5,8 +5,17 @@
 
 ## 주요 기능
 - **한국어 음성 인식:** Groq Whisper (`whisper-large-v3-turbo`)
-- **한국어 말하기:** Microsoft Edge TTS (`ko-KR-SunHiNeural` + 벡터 톤 보정)
-- **AI 대화:** Google Gemini API 연동 지원
+- **한국어 말하기:** Microsoft Edge TTS (`ko-KR-SunHiNeural` + 벡터 톤 보정 + 소수점 자연 발음)
+- **AI 대화:** Google Gemini API 연동 지원 (연속 대화·감정 애니메이션·카메라 사물 인식)
+- **실시간 정보 조회 (추가 API 키 불필요):**
+  - **암호화폐 전체 시세:** 업비트(Upbit) 전체 원화 코인 + CoinGecko 자동 검색
+  - **한국·미국 실시간 주식 & 지수:** 삼성전자, SK하이닉스, 엔비디아, 테슬라, 코스피, 나스닥 등 (Yahoo Finance)
+  - **실시간 환율:** 달러, 엔화(100엔), 유로, 위안, 파운드
+  - **오늘 주요 뉴스 브리핑:** 일반/경제/IT/스포츠/연예 뉴스 (Google 뉴스 RSS)
+- **선택 기능 (개인 API 키 입력 시 활성화):**
+  - **업비트 내 수익률 / 계좌 잔고 조회** (자산조회 전용 키)
+  - **서울 집 앞 버스 실시간 도착 정보** (공공데이터포털 서울 버스 API 키)
+  - 설치 시 또는 언제든 `~/start_vector.sh --setup` 명령어로 코드 편집 없이 간편하게 입력 가능
 
 ---
 

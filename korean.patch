@@ -126,6 +126,1049 @@ index b45ad01..5132043 100644
 +		}
 +	}()
 +}
+diff --git a/chipper/pkg/wirepod/preqs/crypto_price.go b/chipper/pkg/wirepod/preqs/crypto_price.go
+new file mode 100644
+index 0000000..5858423
+--- /dev/null
++++ b/chipper/pkg/wirepod/preqs/crypto_price.go
+@@ -0,0 +1,361 @@
++package processreqs
++
++import (
++	"encoding/json"
++	"fmt"
++	"math"
++	"net/http"
++	"net/url"
++	"sort"
++	"strings"
++	"sync"
++	"time"
++)
++
++type upbitMarket struct {
++	Market      string `json:"market"`
++	KoreanName  string `json:"korean_name"`
++	EnglishName string `json:"english_name"`
++	Ticker      string
++}
++
++var (
++	upbitCacheMu   sync.Mutex
++	upbitMarkets   []upbitMarket
++	upbitCacheTime time.Time
++)
++
++var priceTriggerWords = []string{
++	"얼마", "얼만", "가격", "시세", "코인", "원", "달러", "불", "올랐", "내렸", "떨어졌", "떡상", "떡락", "폭등", "폭락", "어때", "알려줘",
++}
++
++var coinAliases = map[string]string{
++	"비트코인캐시": "KRW-BCH",
++	"비캐":     "KRW-BCH",
++	"이더리움클래식": "KRW-ETC",
++	"이클":     "KRW-ETC",
++	"비트코인":   "KRW-BTC",
++	"이더리움":   "KRW-ETH",
++	"이더":     "KRW-ETH",
++	"리플":     "KRW-XRP",
++	"엑스알피":   "KRW-XRP",
++	"솔라나":    "KRW-SOL",
++	"도지코인":   "KRW-DOGE",
++	"도지":     "KRW-DOGE",
++	"시바이누":   "KRW-SHIB",
++	"시바":     "KRW-SHIB",
++	"에이다":    "KRW-ADA",
++	"트론":     "KRW-TRX",
++	"수이":     "KRW-SUI",
++	"페페":     "KRW-PEPE",
++	"테더":     "KRW-USDT",
++	"아발란체":   "KRW-AVAX",
++	"체인링크":   "KRW-LINK",
++	"스택스":    "KRW-STX",
++	"샌드박스":   "KRW-SAND",
++	"디센트럴랜드": "KRW-MANA",
++	"엑시인피니티": "KRW-AXS",
++	"비트토렌트":  "KRW-BTT",
++	"보라":     "KRW-BORA",
++	"밀크":     "KRW-MLK",
++	"헌트":     "KRW-HUNT",
++	"온도":     "KRW-ONDO",
++	"온도파이낸스": "KRW-ONDO",
++}
++
++var geckoKnownIDs = map[string]string{
++	"BTC":  "bitcoin",
++	"ETH":  "ethereum",
++	"XRP":  "ripple",
++	"SOL":  "solana",
++	"DOGE": "dogecoin",
++	"ADA":  "cardano",
++	"SHIB": "shiba-inu",
++	"TRX":  "tron",
++	"SUI":  "sui",
++	"PEPE": "pepe",
++	"USDT": "tether",
++	"AVAX": "avalanche-2",
++	"LINK": "chainlink",
++	"BCH":  "bitcoin-cash",
++	"ETC":  "ethereum-classic",
++}
++
++var geckoDirectAliases = map[string]struct {
++	ID   string
++	Name string
++}{
++	"비앤비":  {ID: "binancecoin", Name: "BNB"},
++	"bnb":  {ID: "binancecoin", Name: "BNB"},
++	"톤코인":  {ID: "the-open-network", Name: "톤코인(TON)"},
++	"카스파":  {ID: "kaspa", Name: "카스파(KAS)"},
++	"파이코인": {ID: "pi-network", Name: "파이코인(PI)"},
++	"라이트코인": {ID: "litecoin", Name: "라이트코인(LTC)"},
++	"모네로":  {ID: "monero", Name: "모네로(XMR)"},
++	"월드코인": {ID: "worldcoin-wld", Name: "월드코인(WLD)"},
++}
++
++func hasPriceTrigger(text string) bool {
++	for _, w := range priceTriggerWords {
++		if strings.Contains(text, w) {
++			return true
++		}
++	}
++	return false
++}
++
++func getUpbitKRWMarkets(client *http.Client) []upbitMarket {
++	upbitCacheMu.Lock()
++	defer upbitCacheMu.Unlock()
++	if len(upbitMarkets) > 0 && time.Since(upbitCacheTime) < time.Hour {
++		return upbitMarkets
++	}
++	resp, err := client.Get("https://api.upbit.com/v1/market/all?isDetails=false")
++	if err != nil {
++		return upbitMarkets
++	}
++	defer resp.Body.Close()
++	var all []upbitMarket
++	if err := json.NewDecoder(resp.Body).Decode(&all); err != nil {
++		return upbitMarkets
++	}
++	var krw []upbitMarket
++	for _, m := range all {
++		if strings.HasPrefix(m.Market, "KRW-") {
++			m.Ticker = strings.TrimPrefix(m.Market, "KRW-")
++			krw = append(krw, m)
++		}
++	}
++	sort.Slice(krw, func(i, j int) bool {
++		return len([]rune(krw[i].KoreanName)) > len([]rune(krw[j].KoreanName))
++	})
++	upbitMarkets = krw
++	upbitCacheTime = time.Now()
++	return upbitMarkets
++}
++
++func formatKRW(price float64) string {
++	if price < 1 {
++		return fmt.Sprintf("%.4f원", price)
++	}
++	if price < 100 {
++		if math.Mod(price, 1) == 0 {
++			return fmt.Sprintf("%.0f원", price)
++		}
++		return fmt.Sprintf("%.2f원", price)
++	}
++	n := int64(math.Round(price))
++	eok := n / 100000000
++	man := (n % 100000000) / 10000
++	rest := n % 10000
++
++	var parts []string
++	if eok > 0 {
++		parts = append(parts, fmt.Sprintf("%d억", eok))
++	}
++	if man > 0 {
++		parts = append(parts, fmt.Sprintf("%d만", man))
++	}
++	if rest > 0 {
++		parts = append(parts, fmt.Sprintf("%d", rest))
++	}
++	if len(parts) == 0 {
++		return "0원"
++	}
++	return strings.Join(parts, " ") + "원"
++}
++
++func formatUSD(price float64) string {
++	if price < 1 {
++		return fmt.Sprintf("$%.4f", price)
++	}
++	if price >= 1000 {
++		return fmt.Sprintf("$%.0f", price)
++	}
++	return fmt.Sprintf("$%.2f", price)
++}
++
++func findUpbitMarket(text string, markets []upbitMarket) *upbitMarket {
++	compact := strings.ReplaceAll(strings.ToLower(text), " ", "")
++	triggered := hasPriceTrigger(compact)
++
++	// 1. Check explicit Korean aliases (longest first)
++	aliasKeys := make([]string, 0, len(coinAliases))
++	for k := range coinAliases {
++		aliasKeys = append(aliasKeys, k)
++	}
++	sort.Slice(aliasKeys, func(i, j int) bool {
++		return len([]rune(aliasKeys[i])) > len([]rune(aliasKeys[j]))
++	})
++	for _, k := range aliasKeys {
++		if strings.Contains(compact, k) {
++			if len([]rune(k)) <= 2 && !triggered {
++				continue
++			}
++			target := coinAliases[k]
++			for i := range markets {
++				if markets[i].Market == target {
++					return &markets[i]
++				}
++			}
++		}
++	}
++
++	// 2. Check all Upbit KRW Korean names (longest first)
++	for i := range markets {
++		kn := strings.ReplaceAll(strings.ToLower(markets[i].KoreanName), " ", "")
++		if kn == "" {
++			continue
++		}
++		if strings.Contains(compact, kn) {
++			if len([]rune(kn)) <= 2 && !triggered {
++				continue
++			}
++			return &markets[i]
++		}
++	}
++
++	// 3. Check English names / tickers only when price trigger exists
++	if triggered {
++		words := strings.Fields(strings.ToLower(text))
++		for i := range markets {
++			en := strings.ToLower(markets[i].EnglishName)
++			tk := strings.ToLower(markets[i].Ticker)
++			if len(en) >= 3 && strings.Contains(compact, strings.ReplaceAll(en, " ", "")) {
++				return &markets[i]
++			}
++			for _, w := range words {
++				clean := strings.Trim(w, "?!.,은는이가을를의도야")
++				if clean == tk && len(tk) >= 2 {
++					return &markets[i]
++				}
++			}
++		}
++	}
++	return nil
++}
++
++func extractCoinQueryForGecko(text string) string {
++	s := strings.ToLower(text)
++	removeWords := []string{
++		"지금", "현재", "오늘", "실시간", "시세", "가격", "얼마야", "얼만데", "얼마", "알려줘", "말해줘",
++		"어때", "어때요", "코인", "토큰", "은", "는", "이", "가", "?", "!", ".", ",",
++	}
++	for _, rw := range removeWords {
++		s = strings.ReplaceAll(s, rw, " ")
++	}
++	s = strings.TrimSpace(strings.Join(strings.Fields(s), " "))
++	return s
++}
++
++func fetchCryptoPriceContext(text string) (string, bool) {
++	compact := strings.ReplaceAll(strings.ToLower(text), " ", "")
++	triggered := hasPriceTrigger(compact)
++	client := &http.Client{Timeout: 4 * time.Second}
++
++	// 0. Check personal Upbit portfolio / P&L query first
++	if isUpbitPortfolioQuery(text) {
++		if res, ok := fetchUpbitPortfolioContext(client); ok {
++			return res, true
++		}
++	}
++
++	// 0.2. Check Seoul Bus arrival query
++	if res, ok := fetchSeoulBusContext(client, text); ok {
++		return res, true
++	}
++
++	// 0.5. Check News, FX, and Stock queries
++	if res, ok := fetchNewsContext(client, text); ok {
++		return res, true
++	}
++	if res, ok := fetchFXContext(client, text); ok {
++		return res, true
++	}
++	if res, ok := fetchStockContext(client, text); ok {
++		return res, true
++	}
++
++	// 1. Try Upbit KRW markets first (covers all ~150+ KRW coins)
++	markets := getUpbitKRWMarkets(client)
++	if m := findUpbitMarket(text, markets); m != nil {
++		u := "https://api.upbit.com/v1/ticker?markets=" + m.Market
++		if resp, err := client.Get(u); err == nil {
++			defer resp.Body.Close()
++			var data []struct {
++				TradePrice       float64 `json:"trade_price"`
++				SignedChangeRate float64 `json:"signed_change_rate"`
++			}
++			if json.NewDecoder(resp.Body).Decode(&data) == nil && len(data) > 0 {
++				krwStr := formatKRW(data[0].TradePrice)
++				chg := data[0].SignedChangeRate * 100
++				usdPart := ""
++				if gid, ok := geckoKnownIDs[m.Ticker]; ok {
++					gu := fmt.Sprintf("https://api.coingecko.com/api/v3/simple/price?ids=%s&vs_currencies=usd", gid)
++					if gresp, gerr := client.Get(gu); gerr == nil {
++						defer gresp.Body.Close()
++						var gdata map[string]map[string]float64
++						if json.NewDecoder(gresp.Body).Decode(&gdata) == nil {
++							if p, ok2 := gdata[gid]; ok2 && p["usd"] > 0 {
++								usdPart = fmt.Sprintf(", 해외 %s", formatUSD(p["usd"]))
++							}
++						}
++					}
++				}
++				return fmt.Sprintf("[실시간 시세 - 아래 숫자를 절대 바꾸지 말고 정확히 말해줘, 답변 맨 끝에 반드시 {{newVoiceRequest||now}} 붙여줘: %s(%s) 업비트 현재가 %s, 전일대비 %+.2f%%%s]", m.KoreanName, m.Ticker, krwStr, chg, usdPart), true
++			}
++		}
++	}
++
++	// 2. Try known CoinGecko-only aliases (BNB, TON, Kaspa, Pi, etc.)
++	for k, info := range geckoDirectAliases {
++		if strings.Contains(compact, k) {
++			if len([]rune(k)) <= 2 && !triggered {
++				continue
++			}
++			return fetchGeckoByID(client, info.ID, info.Name)
++		}
++	}
++
++	// 3. Fallback: CoinGecko Search API for ANY coin when user explicitly mentions "코인" or price + english/coin name
++	if triggered && strings.Contains(compact, "코인") {
++		q := extractCoinQueryForGecko(text)
++		if len([]rune(q)) >= 2 {
++			su := "https://api.coingecko.com/api/v3/search?query=" + url.QueryEscape(q)
++			if sresp, err := client.Get(su); err == nil {
++				defer sresp.Body.Close()
++				var sdata struct {
++					Coins []struct {
++						ID     string `json:"id"`
++						Name   string `json:"name"`
++						Symbol string `json:"symbol"`
++					} `json:"coins"`
++				}
++				if json.NewDecoder(sresp.Body).Decode(&sdata) == nil && len(sdata.Coins) > 0 {
++					c := sdata.Coins[0]
++					return fetchGeckoByID(client, c.ID, fmt.Sprintf("%s(%s)", c.Name, c.Symbol))
++				}
++			}
++		}
++	}
++
++	return "", false
++}
++
++func fetchGeckoByID(client *http.Client, id, displayName string) (string, bool) {
++	gu := fmt.Sprintf("https://api.coingecko.com/api/v3/simple/price?ids=%s&vs_currencies=krw,usd&include_24hr_change=true", url.QueryEscape(id))
++	resp, err := client.Get(gu)
++	if err != nil {
++		return "", false
++	}
++	defer resp.Body.Close()
++	var data map[string]map[string]float64
++	if json.NewDecoder(resp.Body).Decode(&data) != nil {
++		return "", false
++	}
++	p, ok := data[id]
++	if !ok || (p["krw"] == 0 && p["usd"] == 0) {
++		return "", false
++	}
++	return fmt.Sprintf("[실시간 시세 - 아래 숫자를 절대 바꾸지 말고 정확히 말해줘, 답변 맨 끝에 반드시 {{newVoiceRequest||now}} 붙여줘: %s CoinGecko 현재가 %s (해외 %s), 24시간 변동 %+.2f%%]", displayName, formatKRW(p["krw"]), formatUSD(p["usd"]), p["krw_24h_change"]), true
++}
+diff --git a/chipper/pkg/wirepod/preqs/intent_graph.go b/chipper/pkg/wirepod/preqs/intent_graph.go
+index 2e27949..b47db4b 100755
+--- a/chipper/pkg/wirepod/preqs/intent_graph.go
++++ b/chipper/pkg/wirepod/preqs/intent_graph.go
+@@ -25,6 +25,14 @@ func (s *Server) ProcessIntentGraph(req *vtt.IntentGraphRequest) (*vtt.IntentGra
+ 			ttr.IntentPass(req, "intent_system_noaudio", "", map[string]string{}, false)
+ 			return nil, nil
+ 		}
++		if cryptoCtx, ok := fetchCryptoPriceContext(transcribedText); ok && vars.Config().Knowledge.Enable {
++			logger.Println("Crypto price query detected: " + cryptoCtx)
++			_, err := ttr.StreamingKGSim(req, req.Device, cryptoCtx+"\n사용자 질문: "+transcribedText, false)
++			if err != nil {
++				logger.Println("LLM error: " + err.Error())
++			}
++			return nil, nil
++		}
+ 		successMatched = ttr.ProcessTextAll(req, transcribedText, vars.IntentList, speechReq.IsOpus)
+ 	} else {
+ 		intent, slots, err := stiHandler(speechReq)
+diff --git a/chipper/pkg/wirepod/preqs/knowledgegraph.go b/chipper/pkg/wirepod/preqs/knowledgegraph.go
+index cd45231..4a8f0bb 100755
+--- a/chipper/pkg/wirepod/preqs/knowledgegraph.go
++++ b/chipper/pkg/wirepod/preqs/knowledgegraph.go
+@@ -82,7 +82,12 @@ func streamingKG(req *vtt.KnowledgeGraphRequest, speechReq sr.SpeechRequest) str
+ 		SpokenText:  "bla bla bla bla bla bla bla bla bla bla",
+ 	}
+ 	req.Stream.Send(&kg)
+-	_, err = ttr.StreamingKGSim(req, req.Device, transcribedText, true)
++	kgPrompt := transcribedText
++	if cryptoCtx, ok := fetchCryptoPriceContext(transcribedText); ok {
++		logger.Println("Crypto price query detected (KG): " + cryptoCtx)
++		kgPrompt = cryptoCtx + "\n사용자 질문: " + transcribedText
++	}
++	_, err = ttr.StreamingKGSim(req, req.Device, kgPrompt, true)
+ 	if err != nil {
+ 		logger.Println("LLM error: " + err.Error())
+ 	}
+diff --git a/chipper/pkg/wirepod/preqs/live_info.go b/chipper/pkg/wirepod/preqs/live_info.go
+new file mode 100644
+index 0000000..b9ceb8e
+--- /dev/null
++++ b/chipper/pkg/wirepod/preqs/live_info.go
+@@ -0,0 +1,310 @@
++package processreqs
++
++import (
++	"encoding/json"
++	"encoding/xml"
++	"fmt"
++	"net/http"
++	"net/url"
++	"sort"
++	"strings"
++)
++
++type stockEntry struct {
++	Symbol string
++	Name   string
++	IsKRW  bool
++}
++
++var knownStocks = map[string]stockEntry{
++	// 한국 주요 주식 & 지수
++	"삼성전자":     {Symbol: "005930.KS", Name: "삼성전자", IsKRW: true},
++	"삼전":       {Symbol: "005930.KS", Name: "삼성전자", IsKRW: true},
++	"하이닉스":     {Symbol: "000660.KS", Name: "SK하이닉스", IsKRW: true},
++	"sk하이닉스":   {Symbol: "000660.KS", Name: "SK하이닉스", IsKRW: true},
++	"현대차":      {Symbol: "005380.KS", Name: "현대차", IsKRW: true},
++	"현대자동차":    {Symbol: "005380.KS", Name: "현대차", IsKRW: true},
++	"기아":       {Symbol: "000270.KS", Name: "기아", IsKRW: true},
++	"네이버":      {Symbol: "035420.KS", Name: "네이버", IsKRW: true},
++	"카카오":      {Symbol: "035720.KS", Name: "카카오", IsKRW: true},
++	"lg에너지솔루션": {Symbol: "373220.KS", Name: "LG에너지솔루션", IsKRW: true},
++	"엘지에너지솔루션": {Symbol: "373220.KS", Name: "LG에너지솔루션", IsKRW: true},
++	"셀트리온":     {Symbol: "068270.KS", Name: "셀트리온", IsKRW: true},
++	"삼성바이오":    {Symbol: "207940.KS", Name: "삼성바이오로직스", IsKRW: true},
++	"포스코":      {Symbol: "005490.KS", Name: "POSCO홀딩스", IsKRW: true},
++	"kb금융":     {Symbol: "105560.KS", Name: "KB금융", IsKRW: true},
++	"신한지주":     {Symbol: "055550.KS", Name: "신한지주", IsKRW: true},
++	"두산에너빌리티":  {Symbol: "034020.KS", Name: "두산에너빌리티", IsKRW: true},
++	"한화에어로스페이스": {Symbol: "012450.KS", Name: "한화에어로스페이스", IsKRW: true},
++	"에코프로":     {Symbol: "086520.KQ", Name: "에코프로", IsKRW: true},
++	"에코프로비엠":   {Symbol: "247540.KQ", Name: "에코프로비엠", IsKRW: true},
++	"알테오젠":     {Symbol: "196170.KQ", Name: "알테오젠", IsKRW: true},
++	"코스피":      {Symbol: "^KS11", Name: "코스피 지수", IsKRW: false},
++	"코스닥":      {Symbol: "^KQ11", Name: "코스닥 지수", IsKRW: false},
++	// 미국 주요 주식 & 지수
++	"엔비디아":     {Symbol: "NVDA", Name: "엔비디아", IsKRW: false},
++	"테슬라":      {Symbol: "TSLA", Name: "테슬라", IsKRW: false},
++	"애플":       {Symbol: "AAPL", Name: "애플", IsKRW: false},
++	"마이크로소프트":  {Symbol: "MSFT", Name: "마이크로소프트", IsKRW: false},
++	"구글":       {Symbol: "GOOGL", Name: "구글(알파벳)", IsKRW: false},
++	"알파벳":      {Symbol: "GOOGL", Name: "구글(알파벳)", IsKRW: false},
++	"아마존":      {Symbol: "AMZN", Name: "아마존", IsKRW: false},
++	"메타":       {Symbol: "META", Name: "메타", IsKRW: false},
++	"넷플릭스":     {Symbol: "NFLX", Name: "넷플릭스", IsKRW: false},
++	"팔란티어":     {Symbol: "PLTR", Name: "팔란티어", IsKRW: false},
++	"브로드컴":     {Symbol: "AVGO", Name: "브로드컴", IsKRW: false},
++	"아이온큐":     {Symbol: "IONQ", Name: "아이온큐", IsKRW: false},
++	"amd":      {Symbol: "AMD", Name: "AMD", IsKRW: false},
++	"인텔":       {Symbol: "INTC", Name: "인텔", IsKRW: false},
++	"tsmc":     {Symbol: "TSM", Name: "TSMC", IsKRW: false},
++	"티에스엠씨":    {Symbol: "TSM", Name: "TSMC", IsKRW: false},
++	"코인베이스":    {Symbol: "COIN", Name: "코인베이스", IsKRW: false},
++	"마이크로스트래티지": {Symbol: "MSTR", Name: "스트래티지(MSTR)", IsKRW: false},
++	"나스닥":      {Symbol: "^IXIC", Name: "나스닥 지수", IsKRW: false},
++	"다우":       {Symbol: "^DJI", Name: "다우 지수", IsKRW: false},
++	"에스앤피":     {Symbol: "^GSPC", Name: "S&P500 지수", IsKRW: false},
++	"s&p":      {Symbol: "^GSPC", Name: "S&P500 지수", IsKRW: false},
++}
++
++func yahooChartFetch(client *http.Client, symbol string) (price float64, prevClose float64, currency string, ok bool) {
++	u := "https://query1.finance.yahoo.com/v8/finance/chart/" + url.PathEscape(symbol) + "?range=1d&interval=1d"
++	req, err := http.NewRequest("GET", u, nil)
++	if err != nil {
++		return 0, 0, "", false
++	}
++	req.Header.Set("User-Agent", "Mozilla/5.0")
++	resp, err := client.Do(req)
++	if err != nil {
++		return 0, 0, "", false
++	}
++	defer resp.Body.Close()
++	if resp.StatusCode != 200 {
++		return 0, 0, "", false
++	}
++	var data struct {
++		Chart struct {
++			Result []struct {
++				Meta struct {
++					Currency           string  `json:"currency"`
++					RegularMarketPrice float64 `json:"regularMarketPrice"`
++					ChartPreviousClose float64 `json:"chartPreviousClose"`
++					PreviousClose      float64 `json:"previousClose"`
++				} `json:"meta"`
++			} `json:"result"`
++		} `json:"chart"`
++	}
++	if json.NewDecoder(resp.Body).Decode(&data) != nil || len(data.Chart.Result) == 0 {
++		return 0, 0, "", false
++	}
++	meta := data.Chart.Result[0].Meta
++	if meta.RegularMarketPrice <= 0 {
++		return 0, 0, "", false
++	}
++	prev := meta.ChartPreviousClose
++	if prev <= 0 {
++		prev = meta.PreviousClose
++	}
++	return meta.RegularMarketPrice, prev, meta.Currency, true
++}
++
++func fetchFXContext(client *http.Client, text string) (string, bool) {
++	compact := strings.ReplaceAll(strings.ToLower(text), " ", "")
++	hasFXWord := strings.Contains(compact, "환율") || strings.Contains(compact, "달러") ||
++		strings.Contains(compact, "엔화") || strings.Contains(compact, "유로") ||
++		strings.Contains(compact, "위안") || strings.Contains(compact, "파운드")
++	if !hasFXWord {
++		return "", false
++	}
++	// Require trigger word if "환율" wasn't explicitly said (avoid false positives like "달러가 없어")
++	if !strings.Contains(compact, "환율") && !hasPriceTrigger(compact) {
++		return "", false
++	}
++
++	type fxSpec struct {
++		Keywords []string
++		Symbol   string
++		Label    string
++		Mult     float64
++	}
++	specs := []fxSpec{
++		{Keywords: []string{"엔화", "엔", "일본"}, Symbol: "JPYKRW=X", Label: "일본 100엔 환율", Mult: 100},
++		{Keywords: []string{"유로", "유럽"}, Symbol: "EURKRW=X", Label: "유로 환율", Mult: 1},
++		{Keywords: []string{"위안", "중국"}, Symbol: "CNYKRW=X", Label: "중국 위안 환율", Mult: 1},
++		{Keywords: []string{"파운드", "영국"}, Symbol: "GBPKRW=X", Label: "영국 파운드 환율", Mult: 1},
++		{Keywords: []string{"달러", "미국", "환율"}, Symbol: "KRW=X", Label: "미국 1달러 환율", Mult: 1},
++	}
++
++	var chosen *fxSpec
++	for i := range specs {
++		for _, kw := range specs[i].Keywords {
++			if strings.Contains(compact, kw) {
++				chosen = &specs[i]
++				break
++			}
++		}
++		if chosen != nil {
++			break
++		}
++	}
++	if chosen == nil {
++		return "", false
++	}
++
++	price, prev, _, ok := yahooChartFetch(client, chosen.Symbol)
++	if !ok {
++		// Fallback to open.er-api.com for USD/KRW
++		if chosen.Symbol == "KRW=X" {
++			if resp, err := client.Get("https://open.er-api.com/v6/latest/USD"); err == nil {
++				defer resp.Body.Close()
++				var d struct {
++					Rates map[string]float64 `json:"rates"`
++				}
++				if json.NewDecoder(resp.Body).Decode(&d) == nil && d.Rates["KRW"] > 0 {
++					return fmt.Sprintf("[실시간 환율 - 아래 숫자를 절대 바꾸지 말고 정확히 말해줘, 답변 맨 끝에 반드시 {{newVoiceRequest||now}} 붙여줘: 미국 1달러 환율 %.2f원]", d.Rates["KRW"]), true
++				}
++			}
++		}
++		return "", false
++	}
++	val := price * chosen.Mult
++	chgStr := ""
++	if prev > 0 {
++		chg := ((price - prev) / prev) * 100
++		chgStr = fmt.Sprintf(", 전일대비 %+.2f%%", chg)
++	}
++	return fmt.Sprintf("[실시간 환율 - 아래 숫자를 절대 바꾸지 말고 정확히 말해줘, 답변 맨 끝에 반드시 {{newVoiceRequest||now}} 붙여줘: %s %.2f원%s]", chosen.Label, val, chgStr), true
++}
++
++func fetchNewsContext(client *http.Client, text string) (string, bool) {
++	compact := strings.ReplaceAll(strings.ToLower(text), " ", "")
++	if !strings.Contains(compact, "뉴스") && !strings.Contains(compact, "헤드라인") && !strings.Contains(compact, "속보") {
++		return "", false
++	}
++
++	rssURL := "https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko"
++	topicLabel := "오늘 주요 뉴스"
++	switch {
++	case strings.Contains(compact, "경제") || strings.Contains(compact, "증시") || strings.Contains(compact, "주식"):
++		rssURL = "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko"
++		topicLabel = "경제 뉴스"
++	case strings.Contains(compact, "아이티") || strings.Contains(compact, "it") || strings.Contains(compact, "과학") || strings.Contains(compact, "기술"):
++		rssURL = "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=ko&gl=KR&ceid=KR:ko"
++		topicLabel = "IT/기술 뉴스"
++	case strings.Contains(compact, "스포츠") || strings.Contains(compact, "축구") || strings.Contains(compact, "야구"):
++		rssURL = "https://news.google.com/rss/headlines/section/topic/SPORTS?hl=ko&gl=KR&ceid=KR:ko"
++		topicLabel = "스포츠 뉴스"
++	case strings.Contains(compact, "연예"):
++		rssURL = "https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=ko&gl=KR&ceid=KR:ko"
++		topicLabel = "연예 뉴스"
++	}
++
++	resp, err := client.Get(rssURL)
++	if err != nil {
++		return "", false
++	}
++	defer resp.Body.Close()
++
++	var rss struct {
++		Channel struct {
++			Items []struct {
++				Title string `xml:"title"`
++			} `xml:"item"`
++		} `xml:"channel"`
++	}
++	if xml.NewDecoder(resp.Body).Decode(&rss) != nil || len(rss.Channel.Items) == 0 {
++		return "", false
++	}
++
++	var titles []string
++	for i, item := range rss.Channel.Items {
++		if i >= 4 {
++			break
++		}
++		t := item.Title
++		if idx := strings.LastIndex(t, " - "); idx > 0 {
++			t = t[:idx]
++		}
++		titles = append(titles, fmt.Sprintf("%d. %s", i+1, strings.TrimSpace(t)))
++	}
++	return fmt.Sprintf("[실시간 %s 헤드라인 - 핵심만 1~2문장으로 짧게 요약해서 말해줘, 답변 맨 끝에 반드시 {{newVoiceRequest||now}} 붙여줘: %s]", topicLabel, strings.Join(titles, " / ")), true
++}
++
++func fetchStockContext(client *http.Client, text string) (string, bool) {
++	compact := strings.ReplaceAll(strings.ToLower(text), " ", "")
++	stockTrigger := hasPriceTrigger(compact) || strings.Contains(compact, "주가") || strings.Contains(compact, "주식")
++	if !stockTrigger {
++		return "", false
++	}
++
++	// Sort known stock keys longest first
++	keys := make([]string, 0, len(knownStocks))
++	for k := range knownStocks {
++		keys = append(keys, k)
++	}
++	sort.Slice(keys, func(i, j int) bool {
++		return len([]rune(keys[i])) > len([]rune(keys[j]))
++	})
++
++	var entry *stockEntry
++	for _, k := range keys {
++		if strings.Contains(compact, k) {
++			e := knownStocks[k]
++			entry = &e
++			break
++		}
++	}
++
++	// Fallback: Yahoo Finance search if user explicitly says 주가/주식
++	if entry == nil && (strings.Contains(compact, "주가") || strings.Contains(compact, "주식")) {
++		q := strings.ToLower(text)
++		for _, rw := range []string{"지금", "현재", "오늘", "실시간", "주가", "주식", "시세", "가격", "얼마야", "얼만데", "얼마", "알려줘", "말해줘", "어때", "?", "!", "."} {
++			q = strings.ReplaceAll(q, rw, " ")
++		}
++		q = strings.TrimSpace(strings.Join(strings.Fields(q), " "))
++		if len([]rune(q)) >= 2 {
++			su := "https://query1.finance.yahoo.com/v1/finance/search?q=" + url.QueryEscape(q) + "&quotesCount=1"
++			req, _ := http.NewRequest("GET", su, nil)
++			req.Header.Set("User-Agent", "Mozilla/5.0")
++			if sresp, err := client.Do(req); err == nil {
++				defer sresp.Body.Close()
++				var sdata struct {
++					Quotes []struct {
++						Symbol    string `json:"symbol"`
++						Shortname string `json:"shortname"`
++					} `json:"quotes"`
++				}
++				if json.NewDecoder(sresp.Body).Decode(&sdata) == nil && len(sdata.Quotes) > 0 {
++					sym := sdata.Quotes[0].Symbol
++					nm := sdata.Quotes[0].Shortname
++					if nm == "" {
++						nm = sym
++					}
++					entry = &stockEntry{Symbol: sym, Name: nm, IsKRW: strings.HasSuffix(sym, ".KS") || strings.HasSuffix(sym, ".KQ")}
++				}
++			}
++		}
++	}
++
++	if entry == nil {
++		return "", false
++	}
++
++	price, prev, currency, ok := yahooChartFetch(client, entry.Symbol)
++	if !ok {
++		return "", false
++	}
++	chgStr := ""
++	if prev > 0 {
++		chg := ((price - prev) / prev) * 100
++		chgStr = fmt.Sprintf(", 전일대비 %+.2f%%", chg)
++	}
++	var priceStr string
++	if strings.HasPrefix(entry.Symbol, "^") {
++		priceStr = fmt.Sprintf("%.2f 포인트", price)
++	} else if entry.IsKRW || currency == "KRW" {
++		priceStr = formatKRW(price)
++	} else {
++		priceStr = formatUSD(price)
++	}
++	return fmt.Sprintf("[실시간 주식 시세 - 아래 숫자를 절대 바꾸지 말고 정확히 말해줘, 답변 맨 끝에 반드시 {{newVoiceRequest||now}} 붙여줘: %s(%s) 현재가 %s%s]", entry.Name, entry.Symbol, priceStr, chgStr), true
++}
+diff --git a/chipper/pkg/wirepod/preqs/seoul_bus.go b/chipper/pkg/wirepod/preqs/seoul_bus.go
+new file mode 100644
+index 0000000..2b66b53
+--- /dev/null
++++ b/chipper/pkg/wirepod/preqs/seoul_bus.go
+@@ -0,0 +1,129 @@
++package processreqs
++
++import (
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"os"
++	"strings"
++)
++
++func parseSeoulBusStops(stopsEnv string) ([]string, map[string]string) {
++	stopLabels := map[string]string{}
++	var stopOrder []string
++	for _, entry := range strings.Split(stopsEnv, ",") {
++		parts := strings.SplitN(strings.TrimSpace(entry), ":", 2)
++		if len(parts) == 2 {
++			ars := strings.TrimSpace(parts[0])
++			lbl := strings.TrimSpace(parts[1])
++			if ars != "" {
++				stopLabels[ars] = lbl
++				stopOrder = append(stopOrder, ars)
++			}
++		}
++	}
++	return stopOrder, stopLabels
++}
++
++func matchStopLabelKeyword(compactText string, label string) bool {
++	for _, tok := range strings.Fields(strings.ToLower(label)) {
++		clean := strings.TrimSuffix(strings.TrimSuffix(tok, "방면"), "역")
++		if len([]rune(clean)) >= 2 && strings.Contains(compactText, clean) {
++			return true
++		}
++	}
++	return false
++}
++
++func isSeoulBusQuery(text string, stopLabels map[string]string) bool {
++	compact := strings.ReplaceAll(strings.ToLower(text), " ", "")
++	if strings.Contains(compact, "버스") {
++		return true
++	}
++	hasArrivalWord := strings.Contains(compact, "언제") || strings.Contains(compact, "몇분") ||
++		strings.Contains(compact, "도착") || strings.Contains(compact, "방면")
++	if hasArrivalWord {
++		for _, lbl := range stopLabels {
++			if matchStopLabelKeyword(compact, lbl) {
++				return true
++			}
++		}
++	}
++	return false
++}
++
++func fetchSeoulBusContext(client *http.Client, text string) (string, bool) {
++	apiKey := os.Getenv("SEOUL_BUS_API_KEY")
++	routeIDsEnv := os.Getenv("SEOUL_BUS_ROUTE_IDS")
++	stopsEnv := os.Getenv("SEOUL_BUS_STOPS")
++	if apiKey == "" || routeIDsEnv == "" || stopsEnv == "" {
++		return "", false
++	}
++
++	stopOrder, stopLabels := parseSeoulBusStops(stopsEnv)
++	if len(stopOrder) == 0 || !isSeoulBusQuery(text, stopLabels) {
++		return "", false
++	}
++
++	compact := strings.ReplaceAll(strings.ToLower(text), " ", "")
++	filterArs := ""
++	for _, ars := range stopOrder {
++		if matchStopLabelKeyword(compact, stopLabels[ars]) {
++			filterArs = ars
++			break
++		}
++	}
++
++	resultsByArs := map[string][]string{}
++	for _, rid := range strings.Split(routeIDsEnv, ",") {
++		rid = strings.TrimSpace(rid)
++		if rid == "" {
++			continue
++		}
++		u := fmt.Sprintf("http://ws.bus.go.kr/api/rest/arrive/getArrInfoByRouteAll?serviceKey=%s&busRouteId=%s&resultType=json", apiKey, rid)
++		resp, err := client.Get(u)
++		if err != nil {
++			continue
++		}
++		var data struct {
++			MsgBody struct {
++				ItemList []struct {
++					ArsID   string `json:"arsId"`
++					StNm    string `json:"stNm"`
++					RtNm    string `json:"rtNm"`
++					Arrmsg1 string `json:"arrmsg1"`
++					Arrmsg2 string `json:"arrmsg2"`
++				} `json:"itemList"`
++			} `json:"msgBody"`
++		}
++		err = json.NewDecoder(resp.Body).Decode(&data)
++		resp.Body.Close()
++		if err != nil {
++			continue
++		}
++		for _, it := range data.MsgBody.ItemList {
++			if _, ok := stopLabels[it.ArsID]; !ok {
++				continue
++			}
++			if filterArs != "" && it.ArsID != filterArs {
++				continue
++			}
++			msg := fmt.Sprintf("%s번 첫차 %s", it.RtNm, it.Arrmsg1)
++			if it.Arrmsg2 != "" && it.Arrmsg2 != "운행종료" {
++				msg += fmt.Sprintf(", 다음차 %s", it.Arrmsg2)
++			}
++			resultsByArs[it.ArsID] = append(resultsByArs[it.ArsID], msg)
++		}
++	}
++
++	var lines []string
++	for _, ars := range stopOrder {
++		if msgs, ok := resultsByArs[ars]; ok && len(msgs) > 0 {
++			lines = append(lines, fmt.Sprintf("%s(%s): %s", stopLabels[ars], ars, strings.Join(msgs, " / ")))
++		}
++	}
++	if len(lines) == 0 {
++		return "", false
++	}
++	return fmt.Sprintf("[실시간 집 앞 버스 도착정보 - 정확하고 짧게 말해줘, 답변 맨 끝에 반드시 {{newVoiceRequest||now}} 붙여줘: %s]", strings.Join(lines, " | ")), true
++}
+diff --git a/chipper/pkg/wirepod/preqs/upbit_portfolio.go b/chipper/pkg/wirepod/preqs/upbit_portfolio.go
+new file mode 100644
+index 0000000..fdcb667
+--- /dev/null
++++ b/chipper/pkg/wirepod/preqs/upbit_portfolio.go
+@@ -0,0 +1,182 @@
++package processreqs
++
++import (
++	"crypto/hmac"
++	"crypto/rand"
++	"crypto/sha256"
++	"encoding/base64"
++	"encoding/json"
++	"fmt"
++	"math"
++	"net/http"
++	"os"
++	"strconv"
++	"strings"
++)
++
++var portfolioTriggerWords = []string{
++	"수익률", "수익율", "수익", "손익", "내코인", "내잔고", "내계좌", "내업비트",
++	"업비트잔고", "업비트계좌", "보유코인", "보유자산", "얼마벌었", "얼마잃었", "물렸", "평가손익", "평단",
++}
++
++func isUpbitPortfolioQuery(text string) bool {
++	compact := strings.ReplaceAll(strings.ToLower(text), " ", "")
++	for _, w := range portfolioTriggerWords {
++		if strings.Contains(compact, w) {
++			return true
++		}
++	}
++	return false
++}
++
++func makeUpbitJWT(accessKey, secretKey string) string {
++	b := make([]byte, 16)
++	_, _ = rand.Read(b)
++	nonce := fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
++
++	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
++	payloadJSON, _ := json.Marshal(map[string]string{
++		"access_key": accessKey,
++		"nonce":      nonce,
++	})
++	payload := base64.RawURLEncoding.EncodeToString(payloadJSON)
++	signingInput := header + "." + payload
++
++	mac := hmac.New(sha256.New, []byte(secretKey))
++	mac.Write([]byte(signingInput))
++	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
++	return signingInput + "." + sig
++}
++
++func formatSignedKRW(diff float64) string {
++	if diff >= 0 {
++		return "+" + formatKRW(diff)
++	}
++	return "-" + formatKRW(math.Abs(diff))
++}
++
++func fetchUpbitPortfolioContext(client *http.Client) (string, bool) {
++	accessKey := os.Getenv("UPBIT_ACCESS_KEY")
++	secretKey := os.Getenv("UPBIT_SECRET_KEY")
++	if accessKey == "" || secretKey == "" {
++		return "", false
++	}
++
++	req, err := http.NewRequest("GET", "https://api.upbit.com/v1/accounts", nil)
++	if err != nil {
++		return "", false
++	}
++	req.Header.Set("Authorization", "Bearer "+makeUpbitJWT(accessKey, secretKey))
++	resp, err := client.Do(req)
++	if err != nil {
++		return "", false
++	}
++	defer resp.Body.Close()
++	if resp.StatusCode != 200 {
++		return "", false
++	}
++
++	var accounts []struct {
++		Currency    string `json:"currency"`
++		Balance     string `json:"balance"`
++		Locked      string `json:"locked"`
++		AvgBuyPrice string `json:"avg_buy_price"`
++		Unit        string `json:"unit_currency"`
++	}
++	if json.NewDecoder(resp.Body).Decode(&accounts) != nil {
++		return "", false
++	}
++
++	krwCash := 0.0
++	type holding struct {
++		Currency string
++		Market   string
++		Qty      float64
++		AvgBuy   float64
++	}
++	var holdings []holding
++	var marketList []string
++
++	markets := getUpbitKRWMarkets(client)
++	krwMarketMap := map[string]string{}
++	for _, m := range markets {
++		krwMarketMap[m.Ticker] = m.KoreanName
++	}
++
++	for _, a := range accounts {
++		bal, _ := strconv.ParseFloat(a.Balance, 64)
++		lck, _ := strconv.ParseFloat(a.Locked, 64)
++		qty := bal + lck
++		if a.Currency == "KRW" {
++			krwCash = qty
++			continue
++		}
++		if qty <= 0 || a.Unit != "KRW" {
++			continue
++		}
++		if _, ok := krwMarketMap[a.Currency]; !ok {
++			continue
++		}
++		avg, _ := strconv.ParseFloat(a.AvgBuyPrice, 64)
++		if avg <= 0 {
++			continue
++		}
++		m := "KRW-" + a.Currency
++		holdings = append(holdings, holding{Currency: a.Currency, Market: m, Qty: qty, AvgBuy: avg})
++		marketList = append(marketList, m)
++	}
++
++	if len(holdings) == 0 {
++		return fmt.Sprintf("[내 업비트 계좌 - 답변 맨 끝에 반드시 {{newVoiceRequest||now}} 붙여줘: 현재 보유 중인 코인이 없고, 보유 원화 현금은 %s입니다.]", formatKRW(krwCash)), true
++	}
++
++	priceMap := map[string]float64{}
++	tResp, err := client.Get("https://api.upbit.com/v1/ticker?markets=" + strings.Join(marketList, ","))
++	if err != nil {
++		return "", false
++	}
++	defer tResp.Body.Close()
++	var tickers []struct {
++		Market     string  `json:"market"`
++		TradePrice float64 `json:"trade_price"`
++	}
++	if json.NewDecoder(tResp.Body).Decode(&tickers) != nil {
++		return "", false
++	}
++	for _, t := range tickers {
++		priceMap[t.Market] = t.TradePrice
++	}
++
++	totalBuy := 0.0
++	totalEval := 0.0
++	var coinSummaries []string
++	for _, h := range holdings {
++		curPrice, ok := priceMap[h.Market]
++		if !ok {
++			continue
++		}
++		buyAmt := h.Qty * h.AvgBuy
++		evalAmt := h.Qty * curPrice
++		if evalAmt < 1000 { // skip dust under 1,000 KRW
++			continue
++		}
++		totalBuy += buyAmt
++		totalEval += evalAmt
++		pnl := evalAmt - buyAmt
++		pct := (pnl / buyAmt) * 100
++		name := krwMarketMap[h.Currency]
++		if name == "" {
++			name = h.Currency
++		}
++		coinSummaries = append(coinSummaries, fmt.Sprintf("%s 수익률 %+.2f%% (%s)", name, pct, formatSignedKRW(pnl)))
++	}
++
++	if totalBuy <= 0 {
++		return fmt.Sprintf("[내 업비트 계좌 - 답변 맨 끝에 반드시 {{newVoiceRequest||now}} 붙여줘: 의미 있는 보유 코인이 없고, 원화 잔고는 %s입니다.]", formatKRW(krwCash)), true
++	}
++
++	totalPnL := totalEval - totalBuy
++	totalPct := (totalPnL / totalBuy) * 100
++	return fmt.Sprintf("[내 업비트 실시간 수익률 - 아래 숫자를 절대 바꾸지 말고 정확히 말해줘, 답변 맨 끝에 반드시 {{newVoiceRequest||now}} 붙여줘: 총 평가금액 %s, 총 손익 %s, 총 수익률 %+.2f%%. 보유종목: %s. 원화잔고 %s]",
++		formatKRW(totalEval), formatSignedKRW(totalPnL), totalPct, strings.Join(coinSummaries, ", "), formatKRW(krwCash)), true
++}
 diff --git a/chipper/pkg/wirepod/stt/whisper/Whisper.go b/chipper/pkg/wirepod/stt/whisper/Whisper.go
 index 3ecc23b..c2dbb47 100755
 --- a/chipper/pkg/wirepod/stt/whisper/Whisper.go
@@ -319,7 +1362,7 @@ index 3ecc23b..c2dbb47 100755
  	return transcribedText, nil
  }
 diff --git a/chipper/pkg/wirepod/ttr/kgsim.go b/chipper/pkg/wirepod/ttr/kgsim.go
-index 8c5f7c7..1839af3 100644
+index 8c5f7c7..757d131 100644
 --- a/chipper/pkg/wirepod/ttr/kgsim.go
 +++ b/chipper/pkg/wirepod/ttr/kgsim.go
 @@ -144,7 +144,8 @@ func CreateAIReq(transcribedText, esn string, gpt3tryagain, isKG bool) openai.Ch
@@ -332,6 +1375,18 @@ index 8c5f7c7..1839af3 100644
  		Temperature:         1,
  		TopP:                1,
  		FrequencyPenalty:    0,
+@@ -176,6 +177,11 @@ func findSentenceEnd(text string) (int, string) {
+ 		}
+ 		for _, sep := range seps {
+ 			if strings.HasPrefix(text[i:], sep) {
++				if sep == "." && i > 0 && text[i-1] >= '0' && text[i-1] <= '9' {
++					if i+1 == len(text) || (text[i+1] >= '0' && text[i+1] <= '9') {
++						continue
++					}
++				}
+ 				return i, sep
+ 			}
+ 		}
 diff --git a/chipper/pkg/wirepod/ttr/kgsim_cmds.go b/chipper/pkg/wirepod/ttr/kgsim_cmds.go
 index ec42622..ec1a3dc 100644
 --- a/chipper/pkg/wirepod/ttr/kgsim_cmds.go
