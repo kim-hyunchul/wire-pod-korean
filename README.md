@@ -37,7 +37,7 @@
 > **폰에서 복사·붙여넣기 하는 법:** 폰 브라우저로 이 페이지를 연 뒤, 아래 명령어 박스 오른쪽 위의 **복사 아이콘**을 누르고 Termux 검은 화면을 **길게 눌러 `Paste`** 하세요.
 
 ```bash
-curl -sL https://raw.githubusercontent.com/kim-hyunchul/wire-pod-korean/main/install_ko.sh | bash
+curl -sL https://github.com/kim-hyunchul/wire-pod-korean/releases/latest/download/install_ko.sh | bash
 ```
 
 1. 명령어를 붙여넣고 엔터를 누릅니다.
